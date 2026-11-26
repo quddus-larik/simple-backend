@@ -60,6 +60,27 @@ app.get("/tasks", (req, res) => {
     });
 });
 
+app.post("/tasks", (req, res) => {
+    const { title } = req.body ?? {};
+
+    if (typeof title !== "string" || !title.trim()) {
+        return res.status(400).json({ error: "Title is required" });
+    }
+
+    const now = new Date().toISOString();
+
+    const result = db.prepare(`
+        INSERT INTO tasks (title, done, created_at, updated_at)
+        VALUES (?, 0, ?, ?)
+    `).run(title.trim(), now, now);
+
+    const row = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(result.lastInsertRowid);
+
+    res.status(201).json({
+        task: toTask(row)
+    });
+});
+
 app.get("/tasks/:id", (req, res) => {
     const taskId = Number(req.params.id);
 
