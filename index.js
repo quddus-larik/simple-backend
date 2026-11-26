@@ -95,6 +95,61 @@ app.get("/tasks/:id", (req, res) => {
     });
 });
 
+app.put("/tasks/:id", (req, res) => {
+    const taskId = Number(req.params.id);
+
+    const row = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(taskId);
+
+    if (!row) {
+        return res.status(404).json({ error: "Task not found" });
+    }
+
+    const { title, done } = req.body ?? {};
+
+    if (title === undefined && done === undefined) {
+        return res.status(400).json({ error: "Body must include title or done" });
+    }
+
+    const updates = [];
+    const values = [];
+
+    if (title !== undefined) {
+        if (typeof title !== "string" || !title.trim()) {
+            return res.status(400).json({ error: "Title cannot be empty" });
+        }
+        updates.push("title = ?");
+        values.push(title.trim());
+    }
+
+    if (done !== undefined) {
+        updates.push("done = ?");
+        values.push(done ? 1 : 0);
+    }
+
+    updates.push("updated_at = ?");
+    values.push(new Date().toISOString(), taskId);
+
+    db.prepare(`UPDATE tasks SET ${updates.join(", ")} WHERE id = ?`).run(...values);
+
+    const updated = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(taskId);
+
+    res.json({
+        task: toTask(updated)
+    });
+});
+
+app.delete("/tasks/:id", (req, res) => {
+    const taskId = Number(req.params.id);
+
+    const result = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
+
+    if (result.changes === 0) {
+        return res.status(404).json({ error: "Task not found" });
+    }
+
+    res.status(204).send();
+});
+
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
 app.listen(port, () => {
