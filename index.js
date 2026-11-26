@@ -44,7 +44,7 @@ app.get("/", (req, res) => {
     res.json({
         name: "Task API",
         version: "1.0.1",
-        endpoints: ["/tasks"]
+        endpoints: ["/tasks", "/stats"]
     });
 });
 
@@ -53,11 +53,41 @@ app.get("/health", (req, res) => {
 });
 
 app.get("/tasks", (req, res) => {
-    const rows = db.prepare("SELECT id, title, done FROM tasks ORDER BY id").all();
+    const { search, done, sort } = req.query;
+
+    const conditions = [];
+    const params = [];
+
+    if (search !== undefined) {
+        conditions.push("title LIKE ?");
+        params.push(`%${String(search)}%`);
+    }
+
+    if (done !== undefined) {
+        conditions.push("done = ?");
+        params.push(String(done).toLowerCase() === "true" ? 1 : 0);
+    }
+
+    const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+    const orderBy = sort === "title" ? "title COLLATE NOCASE" : "id";
+
+    const rows = db.prepare(`SELECT id, title, done FROM tasks${where} ORDER BY ${orderBy}`).all(...params);
 
     res.json({
         tasks: rows.map(toTask)
     });
+});
+
+app.get("/stats", (req, res) => {
+    const stats = db.prepare(`
+        SELECT
+            COUNT(*) AS total,
+            COUNT(CASE WHEN done = 1 THEN 1 END) AS completed,
+            COUNT(CASE WHEN done = 0 THEN 1 END) AS pending
+        FROM tasks
+    `).get();
+
+    res.json(stats);
 });
 
 app.post("/tasks", (req, res) => {

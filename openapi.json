@@ -3,7 +3,7 @@
   "info": {
     "title": "Task API",
     "version": "1.0.1",
-    "description": "A simple in-memory task API. Tasks have an id, a title, and a done flag."
+    "description": "A SQLite-backed task API. Tasks have an id, a title, a done flag, and timestamps."
   },
   "servers": [
     {
@@ -14,8 +14,38 @@
     "/tasks": {
       "get": {
         "summary": "List all tasks",
-        "description": "Returns the whole task list.",
+        "description": "Returns the task list, optionally searched, filtered by done, and sorted.",
         "operationId": "listTasks",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive title search using SQL LIKE",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "done",
+            "in": "query",
+            "required": false,
+            "description": "Filter by completion status using SQL WHERE done = 1 or 0",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "Set to title to sort alphabetically; otherwise sorted by id",
+            "schema": {
+              "type": "string",
+              "enum": ["title"]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -78,6 +108,36 @@
           },
           "400": {
             "description": "Bad Request - title is missing or empty"
+          }
+        }
+      }
+    },
+    "/stats": {
+      "get": {
+        "summary": "Get task statistics",
+        "description": "Returns task counts computed with SQL COUNT().",
+        "operationId": "getStats",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "completed": {
+                      "type": "integer"
+                    },
+                    "pending": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
