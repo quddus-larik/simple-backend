@@ -3,7 +3,7 @@
   "info": {
     "title": "Task API",
     "version": "1.0.1",
-    "description": "A SQLite-backed task API. Tasks have an id, a title, a done flag, and timestamps."
+    "description": "A PostgreSQL-backed task API. Tasks have an id, a title, a done flag, and timestamps."
   },
   "servers": [
     {

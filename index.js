@@ -1,44 +1,57 @@
+import "dotenv/config";
 import express from "express";
 import swaggerUi from "swagger-ui-express";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
-import Database from "better-sqlite3";
+import pg from "pg";
+
+const { Pool } = pg;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const swaggerDocument = JSON.parse(readFileSync(join(__dirname, "openapi.json"), "utf8"));
-const db = new Database(join(__dirname, "tasks.db"));
 
-db.exec(`
+const pool = process.env.DATABASE_URL
+    ? new Pool({ connectionString: process.env.DATABASE_URL })
+    : new Pool({
+        host: process.env.PGHOST ?? "localhost",
+        port: Number(process.env.PGPORT ?? 5432),
+        user: process.env.POSTGRES_USER,
+        password: process.env.POSTGRES_PASSWORD,
+        database: process.env.POSTGRES_DB
+    });
+
+await pool.query(`
     CREATE TABLE IF NOT EXISTS tasks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id SERIAL PRIMARY KEY,
         title TEXT NOT NULL,
-        done INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        done BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 `);
 
-const taskCount = db.prepare("SELECT COUNT(*) AS count FROM tasks").get().count;
+const { rows: countRows } = await pool.query("SELECT COUNT(*)::int AS count FROM tasks");
 
-if (taskCount === 0) {
-    const insertSeed = db.prepare("INSERT INTO tasks (title, done) VALUES (?, ?)");
-    db.transaction(() => {
-        insertSeed.run("Buy groceries", 0);
-        insertSeed.run("Finish project report", 1);
-        insertSeed.run("Call the dentist", 0);
-    })();
+if (countRows[0].count === 0) {
+    await pool.query(`
+        INSERT INTO tasks (title, done)
+        VALUES
+            ('Buy groceries', FALSE),
+            ('Finish project report', TRUE),
+            ('Call the dentist', FALSE);
+    `);
 }
 
 const toTask = (row) => ({
     id: row.id,
     title: row.title,
-    done: Boolean(row.done)
+    done: row.done
 });
 
 const app = express();
 app.use(express.json());
-const port = 3000;
+const port = Number(process.env.PORT) || 3000;
 
 app.get("/", (req, res) => {
     res.json({
@@ -48,89 +61,102 @@ app.get("/", (req, res) => {
     });
 });
 
-app.get("/health", (req, res) => {
+app.get("/health", async (req, res) => {
+    await pool.query("SELECT 1");
     res.json({ status: "ok" });
 });
 
-app.get("/tasks", (req, res) => {
+app.get("/tasks", async (req, res) => {
     const { search, done, sort } = req.query;
 
     const conditions = [];
     const params = [];
 
     if (search !== undefined) {
-        conditions.push("title LIKE ?");
         params.push(`%${String(search)}%`);
+        conditions.push(`title ILIKE $${params.length}`);
     }
 
     if (done !== undefined) {
-        conditions.push("done = ?");
-        params.push(String(done).toLowerCase() === "true" ? 1 : 0);
+        params.push(String(done).toLowerCase() === "true");
+        conditions.push(`done = $${params.length}`);
     }
 
     const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
-    const orderBy = sort === "title" ? "title COLLATE NOCASE" : "id";
+    const orderBy = sort === "title" ? "LOWER(title) ASC, id ASC" : "id ASC";
 
-    const rows = db.prepare(`SELECT id, title, done FROM tasks${where} ORDER BY ${orderBy}`).all(...params);
+    const { rows } = await pool.query(
+        `SELECT id, title, done FROM tasks${where} ORDER BY ${orderBy}`,
+        params
+    );
 
     res.json({
         tasks: rows.map(toTask)
     });
 });
 
-app.get("/stats", (req, res) => {
-    const stats = db.prepare(`
+app.get("/stats", async (req, res) => {
+    const { rows } = await pool.query(`
         SELECT
-            COUNT(*) AS total,
-            COUNT(CASE WHEN done = 1 THEN 1 END) AS completed,
-            COUNT(CASE WHEN done = 0 THEN 1 END) AS pending
+            COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE done)::int AS completed,
+            COUNT(*) FILTER (WHERE NOT done)::int AS pending
         FROM tasks
-    `).get();
+    `);
 
-    res.json(stats);
+    res.json(rows[0]);
 });
 
-app.post("/tasks", (req, res) => {
+app.post("/tasks", async (req, res) => {
     const { title } = req.body ?? {};
 
     if (typeof title !== "string" || !title.trim()) {
         return res.status(400).json({ error: "Title is required" });
     }
 
-    const now = new Date().toISOString();
-
-    const result = db.prepare(`
-        INSERT INTO tasks (title, done, created_at, updated_at)
-        VALUES (?, 0, ?, ?)
-    `).run(title.trim(), now, now);
-
-    const row = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(result.lastInsertRowid);
+    const { rows } = await pool.query(
+        `INSERT INTO tasks (title, done, created_at, updated_at)
+         VALUES ($1, FALSE, now(), now())
+         RETURNING id, title, done`,
+        [title.trim()]
+    );
 
     res.status(201).json({
-        task: toTask(row)
+        task: toTask(rows[0])
     });
 });
 
-app.get("/tasks/:id", (req, res) => {
+app.get("/tasks/:id", async (req, res) => {
     const taskId = Number(req.params.id);
 
-    const row = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(taskId);
+    if (!Number.isInteger(taskId) || taskId < 1) {
+        return res.status(404).json({ error: "Task not found" });
+    }
 
-    if (!row) {
+    const { rows } = await pool.query(
+        "SELECT id, title, done FROM tasks WHERE id = $1",
+        [taskId]
+    );
+
+    if (rows.length === 0) {
         return res.status(404).json({ error: "Task not found" });
     }
 
     res.json({
-        task: toTask(row)
+        task: toTask(rows[0])
     });
 });
 
-app.put("/tasks/:id", (req, res) => {
+app.put("/tasks/:id", async (req, res) => {
     const taskId = Number(req.params.id);
 
-    const row = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(taskId);
+    if (!Number.isInteger(taskId) || taskId < 1) {
+        return res.status(404).json({ error: "Task not found" });
+    }
 
-    if (!row) {
+    const existing = await pool.query("SELECT id FROM tasks WHERE id = $1", [taskId]);
+
+    if (existing.rowCount === 0) {
         return res.status(404).json({ error: "Task not found" });
     }
 
@@ -147,33 +173,40 @@ app.put("/tasks/:id", (req, res) => {
         if (typeof title !== "string" || !title.trim()) {
             return res.status(400).json({ error: "Title cannot be empty" });
         }
-        updates.push("title = ?");
         values.push(title.trim());
+        updates.push(`title = $${values.length}`);
     }
 
     if (done !== undefined) {
-        updates.push("done = ?");
-        values.push(done ? 1 : 0);
+        values.push(Boolean(done));
+        updates.push(`done = $${values.length}`);
     }
 
-    updates.push("updated_at = ?");
-    values.push(new Date().toISOString(), taskId);
+    values.push(new Date().toISOString());
+    updates.push(`updated_at = $${values.length}`);
 
-    db.prepare(`UPDATE tasks SET ${updates.join(", ")} WHERE id = ?`).run(...values);
+    values.push(taskId);
 
-    const updated = db.prepare("SELECT id, title, done FROM tasks WHERE id = ?").get(taskId);
+    const { rows } = await pool.query(
+        `UPDATE tasks SET ${updates.join(", ")} WHERE id = $${values.length} RETURNING id, title, done`,
+        values
+    );
 
     res.json({
-        task: toTask(updated)
+        task: toTask(rows[0])
     });
 });
 
-app.delete("/tasks/:id", (req, res) => {
+app.delete("/tasks/:id", async (req, res) => {
     const taskId = Number(req.params.id);
 
-    const result = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
+    if (!Number.isInteger(taskId) || taskId < 1) {
+        return res.status(404).json({ error: "Task not found" });
+    }
 
-    if (result.changes === 0) {
+    const result = await pool.query("DELETE FROM tasks WHERE id = $1", [taskId]);
+
+    if (result.rowCount === 0) {
         return res.status(404).json({ error: "Task not found" });
     }
 
@@ -182,6 +215,21 @@ app.delete("/tasks/:id", (req, res) => {
 
 app.use("/docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
-app.listen(port, () => {
+app.use((err, req, res, next) => {
+    console.error(err);
+    res.status(500).json({ error: "Internal server error" });
+});
+
+const server = app.listen(port, () => {
     console.log(`Server running on port ${port}`);
 });
+
+const shutdown = () => {
+    server.close(async () => {
+        await pool.end();
+        process.exit(0);
+    });
+};
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

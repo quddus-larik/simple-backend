@@ -1,49 +1,67 @@
 # Task API
 
-A small Express REST API backed by SQLite. Tasks have an id, a title, a done flag, and timestamps.
+A small Express REST API backed by PostgreSQL. Tasks have an id, a title, a done flag, and timestamps.
 
-## Why SQLite?
+## Why PostgreSQL?
 
-- Zero configuration: no database server to install, configure, or run.
-- The whole database is a single file, which makes it easy to inspect and back up.
-- Data survives server restarts, unlike the in-memory array this project started with.
-- SQL transactions and constraints come built in, so inserts and updates stay consistent.
-- It is a good fit for a small API with one local database file.
+- Real relational constraints and types, including a native `BOOLEAN` column and timestamps.
+- Handles concurrent requests safely, unlike a single-file database.
+- Runs cleanly in a container, so the database matches production with one command.
+- Data lives outside the app container, so rebuilding or redeploying the API never loses tasks.
+- The SQL used here (filters, `COUNT`, `ILIKE`) is standard and easy to extend later.
 
 ## Where the database is stored
 
-The database file is `tasks.db` in the project root, next to `index.js`. It is created automatically when the app starts if it does not exist. The file is listed in `.gitignore`, so a fresh clone starts with no database; running the app creates one.
+PostgreSQL 18 runs in the `db` service. Its data lives in the named Docker volume `pgdata`, mounted at `/var/lib/postgresql` inside the container (the correct mount path for the PostgreSQL 18 image). The volume survives `docker compose down` and container rebuilds.
 
-On startup the app:
+On first start, `db/init.sql` creates the `tasks` table and inserts three example tasks if the table is empty. The app also creates the table if needed, so it works even if the init script is skipped.
 
-1. Creates the `tasks` table if needed.
-2. Inserts three example tasks only if the table is empty.
+Table columns:
 
-The table columns are:
-
-| Column       | Type    | Notes                          |
-| ------------ | ------- | ------------------------------ |
-| `id`         | INTEGER | Primary key, auto increment    |
-| `title`      | TEXT    | Required                       |
-| `done`       | INTEGER | `1` for done, `0` for not done |
-| `created_at` | TEXT    | Timestamp set on insert        |
-| `updated_at` | TEXT    | Timestamp set on insert/update |
+| Column       | Type        | Notes                          |
+| ------------ | ----------- | ------------------------------ |
+| `id`         | SERIAL      | Primary key, auto increment    |
+| `title`      | TEXT        | Required                       |
+| `done`       | BOOLEAN     | `TRUE` or `FALSE`              |
+| `created_at` | TIMESTAMPTZ | Set on insert                  |
+| `updated_at` | TIMESTAMPTZ | Set on insert and update       |
 
 ## How to start the project
 
+The quickest path starts the API and the database together:
+
 ```bash
+docker compose up --build
+```
+
+The API listens on <http://localhost:3000>, and the Swagger UI is at <http://localhost:3000/docs>.
+
+Useful commands:
+
+```bash
+docker compose down        # stop, keep data
+docker compose down -v     # stop and delete the pgdata volume
+docker compose logs -f app # follow API logs
+```
+
+### Run the API locally instead
+
+Start only PostgreSQL:
+
+```bash
+docker compose up -d db
 npm install
 npm run dev
 ```
 
-Use `npm start` instead to run with nodemon. The server listens on <http://localhost:3000>, and the Swagger UI is at <http://localhost:3000/docs>.
+The API reads `.env` (copy `.env.example` if needed). Use `DATABASE_URL` or the `POSTGRES_*` variables in that file. `npm run dev` uses nodemon; `npm start` runs `node index.js`.
 
 ## API
 
 | Method | Path                | Description                              |
 | ------ | ------------------- | ---------------------------------------- |
 | GET    | `/`                 | API name and version                     |
-| GET    | `/health`           | Health check                             |
+| GET    | `/health`           | Health check, including a database query |
 | GET    | `/tasks`            | List tasks                               |
 | GET    | `/tasks/{id}`       | Get one task                             |
 | POST   | `/tasks`            | Create a task (`title` is required)      |
@@ -51,20 +69,24 @@ Use `npm start` instead to run with nodemon. The server listens on <http://local
 | DELETE | `/tasks/{id}`       | Delete a task                            |
 | GET    | `/stats`            | Task counts computed with SQL `COUNT()`  |
 
-List queries support `?search=milk` (SQL `LIKE`), `?done=true` (SQL `WHERE done = 1`), and `?sort=title` (alphabetical order). All three can be combined.
+List queries support `?search=milk` (SQL `ILIKE`), `?done=true` (SQL `WHERE done = TRUE`), and `?sort=title` (alphabetical). All three can be combined.
 
-## Database viewer
+## Inspecting the database
 
-![DB Browser for SQLite showing the tasks table](docs/db-browser-screenshot.png)
+Open a `psql` shell in the database container:
 
-Open `tasks.db` in [DB Browser for SQLite](https://sqlitebrowser.org/) to browse or edit the data directly. Changes made there are visible through the API immediately because every request reads the database.
+```bash
+docker compose exec db psql -U admin -d tasks
+```
+
+Then try the example query below, or run the statements in [`docs/queries.sql`](docs/queries.sql).
 
 ## Example SQL query
 
 Show only completed tasks:
 
 ```sql
-SELECT * FROM tasks WHERE done = 1;
+SELECT * FROM tasks WHERE done = TRUE;
 ```
 
-More queries from the SQLite exercise are in [`docs/queries.sql`](docs/queries.sql).
+Changes made directly in PostgreSQL are visible through the API immediately because every request queries the database.

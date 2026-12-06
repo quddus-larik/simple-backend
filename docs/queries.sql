@@ -1,17 +1,18 @@
--- Open tasks.db in DB Browser for SQLite and run these queries.
--- The last two statements change data: try them on a copy of tasks.db first.
+-- Run these against the Postgres database, for example:
+-- docker compose exec db psql -U admin -d tasks
+-- The last two statements change data: try them on a copy first.
 
 -- List every task
 SELECT * FROM tasks;
 
 -- Show only completed tasks
-SELECT * FROM tasks WHERE done = 1;
+SELECT * FROM tasks WHERE done = TRUE;
 
 -- Count all tasks
 SELECT COUNT(*) FROM tasks;
 
 -- Mark every task as completed
-UPDATE tasks SET done = 1;
+UPDATE tasks SET done = TRUE;
 
 -- Delete all completed tasks
-DELETE FROM tasks WHERE done = 1;
+DELETE FROM tasks WHERE done = TRUE;
