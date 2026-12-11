@@ -4,22 +4,15 @@ import swaggerUi from "swagger-ui-express";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
-import pg from "pg";
-
-const { Pool } = pg;
+import pool from "./lib/connection.js";
+import signUpRouter from "./routes/auth/sign-up.route.js";
+import loginRouter from "./routes/auth/login.route.js";
+import logoutRouter from "./routes/auth/logout.route.js";
+import publicRouter from "./routes/public.route.js";
+import protectedRouter from "./routes/protected.route.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const swaggerDocument = JSON.parse(readFileSync(join(__dirname, "openapi.json"), "utf8"));
-
-const pool = process.env.DATABASE_URL
-    ? new Pool({ connectionString: process.env.DATABASE_URL })
-    : new Pool({
-        host: process.env.PGHOST ?? "localhost",
-        port: Number(process.env.PGPORT ?? 5432),
-        user: process.env.POSTGRES_USER,
-        password: process.env.POSTGRES_PASSWORD,
-        database: process.env.POSTGRES_DB
-    });
 
 await pool.query(`
     CREATE TABLE IF NOT EXISTS tasks (
@@ -28,6 +21,24 @@ await pool.query(`
         done BOOLEAN NOT NULL DEFAULT FALSE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+`);
+
+await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+        id SERIAL PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+`);
+
+await pool.query(`
+    CREATE TABLE IF NOT EXISTS revoked_tokens (
+        jti TEXT PRIMARY KEY,
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 `);
 
@@ -51,13 +62,25 @@ const toTask = (row) => ({
 
 const app = express();
 app.use(express.json());
+app.use("/auth", signUpRouter, loginRouter, logoutRouter);
+app.use("/public", publicRouter);
+app.use("/protected", protectedRouter);
 const port = Number(process.env.PORT) || 3000;
 
 app.get("/", (req, res) => {
     res.json({
         name: "Task API",
-        version: "1.0.1",
-        endpoints: ["/tasks", "/stats"]
+        version: "1.1.0",
+        endpoints: [
+            "/tasks",
+            "/stats",
+            "/auth/signup",
+            "/auth/login",
+            "/auth/logout",
+            "/public/info",
+            "/protected/profile",
+            "/protected/dashboard"
+        ]
     });
 });
 

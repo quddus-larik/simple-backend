@@ -8,6 +8,8 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
 COPY index.js openapi.json ./
+COPY lib ./lib
+COPY routes ./routes
 
 EXPOSE 3000
 
